@@ -1,0 +1,66 @@
+name: Build Windows exe
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt pyinstaller==6.22.3
+
+      - name: Fill in repository name and check version
+        shell: bash
+        run: |
+          sed -i "s#YOUR_USERNAME/face_manager#${GITHUB_REPOSITORY}#g" face_manager.py
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            grep -q "^APP_VERSION = \"${GITHUB_REF_NAME#v}\"" face_manager.py ||
+              { echo "Tag does not match APP_VERSION"; exit 1; }
+          fi
+
+      - name: Build
+        run: >
+          pyinstaller --noconfirm --clean --windowed --name FaceManager
+          --collect-all insightface --collect-all onnxruntime
+          --collect-all pillow_heif face_manager.py
+
+      - name: Test the exe
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/FaceManager/FaceManager.exe -ArgumentList "--self-test" -PassThru
+          if (-not $p.WaitForExit(600000)) { $p.Kill(); throw "Self-test timed out" }
+          Get-Content dist/FaceManager/face_manager.log -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "Self-test failed" }
+
+      - name: Zip (without test downloads)
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force dist/FaceManager/models, dist/FaceManager/data, dist/FaceManager/face_manager.log -ErrorAction SilentlyContinue
+          Compress-Archive -Path dist/FaceManager -DestinationPath FaceManager-windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FaceManager-windows
+          path: FaceManager-windows.zip
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --title "Face Manager $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" FaceManager-windows.zip --clobber
