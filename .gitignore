@@ -1,0 +1,14 @@
+# Personal photo data - never publish this
+data/
+models/
+*.db
+*.db-*
+*.log
+*.bak
+
+build/
+dist/
+*.spec
+*.zip
+__pycache__/
+.venv/
